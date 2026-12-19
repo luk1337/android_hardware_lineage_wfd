@@ -146,7 +146,22 @@ status_t Converter::initEncoder() {
     }
 
     int32_t audioBitrate = GetInt32Property("media.wfd.audio-bitrate", 128000);
-    int32_t videoBitrate = GetInt32Property("media.wfd.video-bitrate", 5000000);
+    int32_t width = 0, height = 0, frameRate = 30;
+    mOutputFormat->findInt32("width", &width);
+    mOutputFormat->findInt32("height", &height);
+    mOutputFormat->findInt32("frame-rate", &frameRate);
+
+    // Default video bitrates follow the max values of QC's wfdconfig.xml
+    int32_t defaultVideoBitrate;
+    if (height >= 1080) {
+        defaultVideoBitrate = frameRate > 30 ? 13000000 : 10000000;
+    } else if (height >= 720) {
+        defaultVideoBitrate = frameRate > 30 ? 15000000 : 10000000;
+    } else {
+        defaultVideoBitrate = 4000000;
+    }
+
+    int32_t videoBitrate = GetInt32Property("media.wfd.video-bitrate", defaultVideoBitrate);
     mPrevVideoBitrate = videoBitrate;
 
     ALOGI("using audio bitrate of %d bps, video bitrate of %d bps", audioBitrate, videoBitrate);
@@ -156,17 +171,17 @@ status_t Converter::initEncoder() {
     } else {
         mOutputFormat->setInt32("bitrate", videoBitrate);
         mOutputFormat->setInt32("bitrate-mode", OMX_Video_ControlRateConstant);
-        mOutputFormat->setInt32("frame-rate", 30);
+        mOutputFormat->setInt32("frame-rate", frameRate);
         mOutputFormat->setInt32("i-frame-interval", 5);  // Iframes every 5 secs
 
         // Configure encoder to use intra macroblock refresh mode
         mOutputFormat->setInt32("intra-refresh-mode", OMX_VIDEO_IntraRefreshCyclic);
 
-        int width, height, mbs;
-        if (!mOutputFormat->findInt32("width", &width) ||
-            !mOutputFormat->findInt32("height", &height)) {
+        if (width <= 0 || height <= 0) {
             return ERROR_UNSUPPORTED;
         }
+
+        int mbs;
 
         // Update macroblocks in a cyclic fashion with 10% of all MBs within
         // frame gets updated at one time. It takes about 10 frames to

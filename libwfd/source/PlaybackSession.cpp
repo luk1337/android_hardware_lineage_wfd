@@ -874,6 +874,11 @@ status_t WifiDisplaySource::PlaybackSession::addSource(bool isVideo, const sp<Me
         format->setInt32("profile-idc", profileIdc);
         format->setInt32("level-idc", levelIdc);
         format->setInt32("constraint-set", constraintSet);
+
+        if (isRepeaterSource) {
+            format->setInt32("frame-rate",
+                             static_cast<RepeaterSource*>(source.get())->getFrameRate());
+        }
     } else {
         if (usePCMAudio) {
             format->setInt32("pcm-encoding", kAudioEncodingPcm16bit);
