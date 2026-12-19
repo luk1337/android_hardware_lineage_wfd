@@ -91,6 +91,11 @@ static status_t PostAndAwaitResponse(const sp<AMessage>& msg, sp<AMessage>* resp
     return err;
 }
 
+void WifiDisplaySource::setUibcListener(const sp<UibcServer::Listener>& listener) {
+    CHECK_EQ(mState, INITIALIZED);
+    mUibcListener = listener;
+}
+
 status_t WifiDisplaySource::start(const char* iface) {
     CHECK_EQ(mState, INITIALIZED);
 
@@ -552,6 +557,10 @@ status_t WifiDisplaySource::sendM3(int32_t sessionID) {
             "wfd_audio_codecs\r\n"
             "wfd_client_rtp_ports\r\n";
 
+    if (mUibcListener != NULL) {
+        body.append("wfd_uibc_capability\r\n");
+    }
+
     AString request = "GET_PARAMETER rtsp://localhost/wfd1.0 RTSP/1.0\r\n";
     AppendCommonResponse(&request, mNextCSeq);
 
@@ -602,6 +611,35 @@ status_t WifiDisplaySource::sendM4(int32_t sessionID) {
                               mClientInfo.mLocalIP.c_str()));
 
     body.append(AStringPrintf("wfd_client_rtp_ports: %s\r\n", mWfdClientRtpPorts.c_str()));
+
+    if (!mUibcGenericCaps.empty() || !mUibcHidcCaps.empty()) {
+        stopUibc();
+
+        AString categories;
+        if (!mUibcGenericCaps.empty()) {
+            categories.append("GENERIC");
+        }
+        if (!mUibcHidcCaps.empty()) {
+            if (!categories.empty()) {
+                categories.append(", ");
+            }
+            categories.append("HIDC");
+        }
+
+        int32_t port;
+        mUibcServer = new UibcServer(mUibcListener);
+        if (mUibcServer->start(&port) == OK) {
+            body.append(
+                    AStringPrintf("wfd_uibc_capability: input_category_list=%s; "
+                                  "generic_cap_list=%s; hidc_cap_list=%s; port=%d\r\n",
+                                  categories.c_str(),
+                                  mUibcGenericCaps.empty() ? "none" : mUibcGenericCaps.c_str(),
+                                  mUibcHidcCaps.empty() ? "none" : mUibcHidcCaps.c_str(), port));
+            body.append("wfd_uibc_setting: enable\r\n");
+        } else {
+            mUibcServer.clear();
+        }
+    }
 
     AString request = "SET_PARAMETER rtsp://localhost/wfd1.0 RTSP/1.0\r\n";
     AppendCommonResponse(&request, mNextCSeq);
@@ -772,6 +810,12 @@ status_t WifiDisplaySource::onReceiveM3Response(int32_t sessionID, const sp<Pars
 
     mWfdClientRtpPorts = value;
     mChosenRTPPort = port0;
+
+    mUibcGenericCaps.clear();
+    mUibcHidcCaps.clear();
+    if (mUibcListener != NULL && params->findParameter("wfd_uibc_capability", &value)) {
+        parseUibcCapability(value);
+    }
 
     if (!params->findParameter("wfd_video_formats", &value)) {
         ALOGE("Sink doesn't report its choice of wfd_video_formats.");
@@ -1519,6 +1563,8 @@ void WifiDisplaySource::disconnectClientAsync() {
 void WifiDisplaySource::disconnectClient2() {
     ALOGV("disconnectClient2");
 
+    stopUibc();
+
     if (mClientInfo.mPlaybackSession != NULL) {
         looper()->unregisterHandler(mClientInfo.mPlaybackSession->id());
         mClientInfo.mPlaybackSession.clear();
@@ -1532,6 +1578,102 @@ void WifiDisplaySource::disconnectClient2() {
     mClient->onDisplayDisconnected();
 
     finishStopAfterDisconnectingClient();
+}
+
+// Returns the value of |key| in a wfd_uibc_capability, e.g.
+// "input_category_list=GENERIC, HIDC; generic_cap_list=Keyboard, Mouse;
+// hidc_cap_list=Keyboard/USB, Mouse/USB; port=none"
+static bool FindUibcCapabilityValue(const AString& capability, const char* key, AString* value) {
+    AString search = AStringPrintf("%s=", key);
+    const char* start = strstr(capability.c_str(), search.c_str());
+    if (start == NULL) {
+        return false;
+    }
+    start += search.size();
+
+    const char* end = strchr(start, ';');
+    value->setTo(start, end != NULL ? end - start : strlen(start));
+    value->trim();
+
+    return !(*value == "none") && !value->empty();
+}
+
+// Splits a comma separated list, keeping only entries for which
+// |filter| returns a non-NULL canonical name.
+template <typename Filter>
+static AString FilterUibcList(const AString& list, Filter filter) {
+    AString result;
+    size_t start = 0;
+    while (start < list.size()) {
+        ssize_t comma = list.find(",", start);
+        size_t stop = comma >= 0 ? (size_t)comma : list.size();
+
+        AString entry(list, start, stop - start);
+        entry.trim();
+
+        const char* name = filter(entry);
+        if (name != NULL) {
+            if (!result.empty()) {
+                result.append(", ");
+            }
+            result.append(name);
+        }
+
+        start = stop + 1;
+    }
+    return result;
+}
+
+void WifiDisplaySource::parseUibcCapability(const AString& value) {
+    AString categories;
+    if (!FindUibcCapabilityValue(value, "input_category_list", &categories)) {
+        ALOGI("Sink doesn't support UIBC.");
+        return;
+    }
+
+    AString list;
+
+    if (categories.find("GENERIC") >= 0 &&
+        FindUibcCapabilityValue(value, "generic_cap_list", &list)) {
+        static const char* const kSupportedCaps[] = {
+                "Keyboard",
+                "Mouse",
+                "SingleTouch",
+                "MultiTouch",
+        };
+
+        mUibcGenericCaps = FilterUibcList(list, [](const AString& entry) {
+            for (const char* supported : kSupportedCaps) {
+                if (!strcasecmp(entry.c_str(), supported)) {
+                    return supported;
+                }
+            }
+            return (const char*)NULL;
+        });
+    }
+
+    if (categories.find("HIDC") >= 0 && FindUibcCapabilityValue(value, "hidc_cap_list", &list)) {
+        // HID reports are passed through to uhid, so any type works
+        mUibcHidcCaps = FilterUibcList(list, [](const AString& entry) {
+            return entry.find("/") > 0 ? entry.c_str() : (const char*)NULL;
+        });
+    }
+
+    if (mUibcGenericCaps.empty() && mUibcHidcCaps.empty()) {
+        ALOGI("Sink doesn't support any UIBC input we do (%s).", value.c_str());
+        return;
+    }
+
+    ALOGI("Using UIBC generic input: %s, HIDC input: %s",
+          mUibcGenericCaps.empty() ? "none" : mUibcGenericCaps.c_str(),
+          mUibcHidcCaps.empty() ? "none" : mUibcHidcCaps.c_str());
+}
+
+void WifiDisplaySource::stopUibc() {
+    if (mUibcServer != NULL) {
+        mUibcServer->stop();
+        mUibcServer.clear();
+    }
 }
 
 struct WifiDisplaySource::HDCPObserver : public BnHDCPObserver {

@@ -8,6 +8,7 @@
 #define WIFI_DISPLAY_SOURCE_H_
 
 #include "VideoFormats.h"
+#include "uibc/UibcServer.h"
 
 #include <media/stagefright/foundation/AHandler.h>
 #include "ANetworkSession.h"
@@ -36,6 +37,9 @@ struct WifiDisplaySource : public AHandler {
 
     status_t pause();
     status_t resume();
+
+    // Enables UIBC; must be called before start().
+    void setUibcListener(const sp<UibcServer::Listener>& listener);
 
   protected:
     virtual ~WifiDisplaySource();
@@ -155,6 +159,16 @@ struct WifiDisplaySource : public AHandler {
     bool mSetupTriggerDeferred;
 
     bool mPlaybackSessionEstablished;
+
+    // UIBC specific section >>>>
+    sp<UibcServer::Listener> mUibcListener;
+    sp<UibcServer> mUibcServer;
+    AString mUibcGenericCaps;
+    AString mUibcHidcCaps;
+
+    void parseUibcCapability(const AString& value);
+    void stopUibc();
+    // <<<< UIBC specific section
 
     status_t makeHDCP();
     // <<<< HDCP specific section

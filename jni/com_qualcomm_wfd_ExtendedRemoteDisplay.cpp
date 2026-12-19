@@ -19,6 +19,7 @@
 
 #include "ANetworkSession.h"
 #include "source/WifiDisplaySource.h"
+#include "uibc/UibcServer.h"
 
 namespace android {
 
@@ -28,6 +29,9 @@ static struct {
     jmethodID notifyDisplayConnected;
     jmethodID notifyDisplayDisconnected;
     jmethodID notifyDisplayError;
+    jmethodID notifyUibcTouchEvent;
+    jmethodID notifyUibcKeyEvent;
+    jmethodID notifyUibcScrollEvent;
 } gClassInfo;
 
 static void checkAndClearExceptionFromCallback(JNIEnv* env, const char* methodName) {
@@ -38,7 +42,7 @@ static void checkAndClearExceptionFromCallback(JNIEnv* env, const char* methodNa
     }
 }
 
-class NativeRemoteDisplayClient : public BnRemoteDisplayClient {
+class NativeRemoteDisplayClient : public BnRemoteDisplayClient, public UibcServer::Listener {
   public:
     NativeRemoteDisplayClient(JNIEnv* env, jobject obj) : mObjGlobal(env->NewGlobalRef(obj)) {}
 
@@ -74,6 +78,46 @@ class NativeRemoteDisplayClient : public BnRemoteDisplayClient {
         checkAndClearExceptionFromCallback(env, "notifyDisplayError");
     }
 
+    void onUibcEvent(const UibcEvent& event) override {
+        JNIEnv* env = AndroidRuntime::getJNIEnv();
+
+        switch (event.type) {
+            case UibcEvent::TOUCH_DOWN:
+            case UibcEvent::TOUCH_UP:
+            case UibcEvent::TOUCH_MOVE: {
+                jsize count = event.pointers.size();
+                jintArray ids = env->NewIntArray(count);
+                jintArray xs = env->NewIntArray(count);
+                jintArray ys = env->NewIntArray(count);
+                for (jsize i = 0; i < count; ++i) {
+                    const UibcEvent::Pointer& p = event.pointers[i];
+                    env->SetIntArrayRegion(ids, i, 1, &p.id);
+                    env->SetIntArrayRegion(xs, i, 1, &p.x);
+                    env->SetIntArrayRegion(ys, i, 1, &p.y);
+                }
+                env->CallVoidMethod(mObjGlobal, gClassInfo.notifyUibcTouchEvent,
+                                    static_cast<jint>(event.type), ids, xs, ys);
+                env->DeleteLocalRef(ids);
+                env->DeleteLocalRef(xs);
+                env->DeleteLocalRef(ys);
+                checkAndClearExceptionFromCallback(env, "notifyUibcTouchEvent");
+                break;
+            }
+            case UibcEvent::KEYBOARD_DOWN:
+            case UibcEvent::KEYBOARD_UP:
+                env->CallVoidMethod(mObjGlobal, gClassInfo.notifyUibcKeyEvent,
+                                    static_cast<jint>(event.type), event.keyCode1, event.keyCode2);
+                checkAndClearExceptionFromCallback(env, "notifyUibcKeyEvent");
+                break;
+            case UibcEvent::VSCROLL:
+            case UibcEvent::HSCROLL:
+                env->CallVoidMethod(mObjGlobal, gClassInfo.notifyUibcScrollEvent,
+                                    static_cast<jint>(event.type), event.amount);
+                checkAndClearExceptionFromCallback(env, "notifyUibcScrollEvent");
+                break;
+        }
+    }
+
   protected:
     ~NativeRemoteDisplayClient() override {
         JNIEnv* env = AndroidRuntime::getJNIEnv();
@@ -86,12 +130,13 @@ class NativeRemoteDisplayClient : public BnRemoteDisplayClient {
 
 class NativeRemoteDisplay {
   public:
-    NativeRemoteDisplay(const String16& opPackageName, const sp<IRemoteDisplayClient>& client,
+    NativeRemoteDisplay(const String16& opPackageName, const sp<NativeRemoteDisplayClient>& client,
                         const char* iface)
         : mLooper(new ALooper), mNetSession(new ANetworkSession) {
         mLooper->setName("wfd_looper");
 
         mSource = new WifiDisplaySource(opPackageName, mNetSession, client);
+        mSource->setUibcListener(client);
         mLooper->registerHandler(mSource);
 
         mNetSession->start();
@@ -171,9 +216,13 @@ jint JNI_OnLoad(JavaVM* vm, void* /* reserved */) {
     gClassInfo.notifyDisplayDisconnected =
             env->GetMethodID(clazz, "notifyDisplayDisconnected", "()V");
     gClassInfo.notifyDisplayError = env->GetMethodID(clazz, "notifyDisplayError", "(I)V");
+    gClassInfo.notifyUibcTouchEvent = env->GetMethodID(clazz, "notifyUibcTouchEvent", "(I[I[I[I)V");
+    gClassInfo.notifyUibcKeyEvent = env->GetMethodID(clazz, "notifyUibcKeyEvent", "(III)V");
+    gClassInfo.notifyUibcScrollEvent = env->GetMethodID(clazz, "notifyUibcScrollEvent", "(II)V");
     if (gClassInfo.notifyDisplayConnected == nullptr ||
         gClassInfo.notifyDisplayDisconnected == nullptr ||
-        gClassInfo.notifyDisplayError == nullptr) {
+        gClassInfo.notifyDisplayError == nullptr || gClassInfo.notifyUibcTouchEvent == nullptr ||
+        gClassInfo.notifyUibcKeyEvent == nullptr || gClassInfo.notifyUibcScrollEvent == nullptr) {
         return JNI_ERR;
     }
 

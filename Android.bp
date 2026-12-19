@@ -26,6 +26,7 @@ cc_library_shared {
         "libwfd/source/RepeaterSource.cpp",
         "libwfd/source/TSPacketizer.cpp",
         "libwfd/source/WifiDisplaySource.cpp",
+        "libwfd/uibc/UibcServer.cpp",
     ],
 
     export_include_dirs: ["libwfd"],
