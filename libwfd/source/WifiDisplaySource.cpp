@@ -1288,6 +1288,10 @@ void WifiDisplaySource::finishPlay() {
 
     status_t err = playbackSession->play();
     CHECK_EQ(err, (status_t)OK);
+
+    // Start the stream with an IDR frame, so the sink can begin decoding
+    // right away instead of waiting for the next periodic one.
+    playbackSession->requestIDRFrame();
 }
 
 status_t WifiDisplaySource::onPauseRequest(int32_t sessionID, int32_t cseq,
