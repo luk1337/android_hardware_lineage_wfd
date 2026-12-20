@@ -73,6 +73,7 @@ struct MediaSender : public AHandler {
         List<sp<ABuffer>> mAccessUnits;
         ssize_t mPacketizerTrackIndex;
         bool mIsAudio;
+        bool mIsHEVC;
     };
 
     sp<ANetworkSession> mNetSession;

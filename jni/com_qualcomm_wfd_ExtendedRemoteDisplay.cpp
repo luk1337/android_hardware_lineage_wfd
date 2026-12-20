@@ -131,12 +131,13 @@ class NativeRemoteDisplayClient : public BnRemoteDisplayClient, public UibcServe
 class NativeRemoteDisplay {
   public:
     NativeRemoteDisplay(const String16& opPackageName, const sp<NativeRemoteDisplayClient>& client,
-                        const char* iface)
+                        const char* iface, bool r2)
         : mLooper(new ALooper), mNetSession(new ANetworkSession) {
         mLooper->setName("wfd_looper");
 
         mSource = new WifiDisplaySource(opPackageName, mNetSession, client);
         mSource->setUibcListener(client);
+        mSource->setR2Enabled(r2);
         mLooper->registerHandler(mSource);
 
         mNetSession->start();
@@ -167,12 +168,14 @@ class NativeRemoteDisplay {
     sp<WifiDisplaySource> mSource;
 };
 
-static jlong nativeListen(JNIEnv* env, jobject obj, jstring ifaceStr, jstring opPackageNameStr) {
+static jlong nativeListen(JNIEnv* env, jobject obj, jstring ifaceStr, jstring opPackageNameStr,
+                          jboolean r2) {
     ScopedUtfChars iface(env, ifaceStr);
     ScopedUtfChars opPackageName(env, opPackageNameStr);
 
     sp<NativeRemoteDisplayClient> client = new NativeRemoteDisplayClient(env, obj);
-    auto* display = new NativeRemoteDisplay(String16(opPackageName.c_str()), client, iface.c_str());
+    auto* display =
+            new NativeRemoteDisplay(String16(opPackageName.c_str()), client, iface.c_str(), r2);
     return reinterpret_cast<jlong>(display);
 }
 
@@ -189,7 +192,7 @@ static void nativeResume(JNIEnv*, jobject, jlong ptr) {
 }
 
 static const JNINativeMethod gMethods[] = {
-        {"nativeListen", "(Ljava/lang/String;Ljava/lang/String;)J", (void*)nativeListen},
+        {"nativeListen", "(Ljava/lang/String;Ljava/lang/String;Z)J", (void*)nativeListen},
         {"nativeDispose", "(J)V", (void*)nativeDispose},
         {"nativePause", "(J)V", (void*)nativePause},
         {"nativeResume", "(J)V", (void*)nativeResume},

@@ -50,6 +50,11 @@ WifiDisplaySource::WifiDisplaySource(const String16& opPackageName,
       mStopReplyID(NULL),
       mChosenRTPPort(-1),
       mUsingPCMAudio(false),
+      mR2Enabled(false),
+      mSinkUsesR2Video(false),
+      mUsingHEVC(false),
+      mChosenR2VideoCodec(),
+      mSinkUsesR2Audio(false),
       mClientSessionID(0),
       mReaperPending(false),
       mNextCSeq(1),
@@ -94,6 +99,11 @@ static status_t PostAndAwaitResponse(const sp<AMessage>& msg, sp<AMessage>* resp
 void WifiDisplaySource::setUibcListener(const sp<UibcServer::Listener>& listener) {
     CHECK_EQ(mState, INITIALIZED);
     mUibcListener = listener;
+}
+
+void WifiDisplaySource::setR2Enabled(bool enabled) {
+    CHECK_EQ(mState, INITIALIZED);
+    mR2Enabled = enabled;
 }
 
 status_t WifiDisplaySource::start(const char* iface) {
@@ -561,6 +571,12 @@ status_t WifiDisplaySource::sendM3(int32_t sessionID) {
         body.append("wfd_uibc_capability\r\n");
     }
 
+    if (mR2Enabled) {
+        // R2 sinks answer these instead of wfd_video_formats and wfd_audio_codecs.
+        body.append("wfd2_video_formats\r\n");
+        body.append("wfd2_audio_codecs\r\n");
+    }
+
     AString request = "GET_PARAMETER rtsp://localhost/wfd1.0 RTSP/1.0\r\n";
     AppendCommonResponse(&request, mNextCSeq);
 
@@ -587,7 +603,10 @@ status_t WifiDisplaySource::sendM4(int32_t sessionID) {
 
     AString body;
 
-    if (mSinkSupportsVideo) {
+    if (mSinkSupportsVideo && mSinkUsesR2Video) {
+        body.append(AStringPrintf("wfd2_video_formats: %s\r\n",
+                                  mChosenR2VideoCodec.toM4Spec().c_str()));
+    } else if (mSinkSupportsVideo) {
         body.append("wfd_video_formats: ");
 
         VideoFormats chosenVideoFormat;
@@ -602,7 +621,8 @@ status_t WifiDisplaySource::sendM4(int32_t sessionID) {
     }
 
     if (mSinkSupportsAudio) {
-        body.append(AStringPrintf("wfd_audio_codecs: %s\r\n",
+        body.append(AStringPrintf("%s: %s\r\n",
+                                  mSinkUsesR2Audio ? "wfd2_audio_codecs" : "wfd_audio_codecs",
                                   (mUsingPCMAudio ? "LPCM 00000002 00"     // 2 ch PCM 48kHz
                                                   : "AAC 00000001 00")));  // 2 ch AAC 48kHz
     }
@@ -772,6 +792,77 @@ static void GetAudioModes(const char* s, const char* prefix, uint32_t* modes) {
     }
 }
 
+status_t WifiDisplaySource::pickR2VideoFormat(const AString& value) {
+    Vector<R2VideoCodec> codecs;
+    if (!ParseR2VideoFormats(value.c_str(), &codecs)) {
+        ALOGE("Failed to parse sink provided wfd2_video_formats (%s)", value.c_str());
+        return ERROR_MALFORMED;
+    }
+
+    // Mirroring a phone display at 4K costs a lot and rarely shows more detail, so it's opt-in.
+    size_t maxCeaIndex = property_get_bool("media.wfd.allow-4k", false)
+                                 ? 26   // 4096x2160 p60
+                                 : 16;  // 1920x1080 p24, the last R1 mode
+
+    size_t ceaIndex;
+    if (property_get_bool("media.wfd.use-hevc", true) &&
+        PickR2HEVCFormat(codecs, maxCeaIndex, &ceaIndex, &mChosenR2VideoCodec)) {
+        mUsingHEVC = true;
+        mChosenVideoResolutionType = VideoFormats::RESOLUTION_CEA;
+        mChosenVideoResolutionIndex = ceaIndex;
+        // Only used for H.264.
+        mChosenVideoProfile = VideoFormats::PROFILE_CHP;
+        mChosenVideoLevel = VideoFormats::LEVEL_42;
+
+        size_t width, height, framesPerSecond;
+        bool interlaced;
+        CHECK(VideoFormats::GetConfiguration(mChosenVideoResolutionType,
+                                             mChosenVideoResolutionIndex, &width, &height,
+                                             &framesPerSecond, &interlaced));
+
+        ALOGI("Picked R2 video resolution %zu x %zu p%zu, HEVC Main, level bitmap %04x", width,
+              height, framesPerSecond, mChosenR2VideoCodec.level);
+        return OK;
+    }
+
+    if (!R2H264ToVideoFormats(codecs, &mSupportedSinkVideoFormats) ||
+        !VideoFormats::PickBestFormat(mSupportedSinkVideoFormats, mSupportedSourceVideoFormats,
+                                      &mChosenVideoResolutionType, &mChosenVideoResolutionIndex,
+                                      &mChosenVideoProfile, &mChosenVideoLevel)) {
+        ALOGE("Sink and source share no commonly supported R2 video formats.");
+        return ERROR_UNSUPPORTED;
+    }
+
+    mChosenR2VideoCodec = R2VideoCodec();
+    mChosenR2VideoCodec.codec = R2VideoCodec::CODEC_H264;
+    mChosenR2VideoCodec.profile = mChosenVideoProfile == VideoFormats::PROFILE_CHP
+                                          ? R2VideoCodec::H264_PROFILE_RHP
+                                          : R2VideoCodec::H264_PROFILE_CBP;
+    mChosenR2VideoCodec.level = 1u << mChosenVideoLevel;
+
+    uint64_t resolution = 1ull << mChosenVideoResolutionIndex;
+    switch (mChosenVideoResolutionType) {
+        case VideoFormats::RESOLUTION_CEA:
+            mChosenR2VideoCodec.cea = resolution;
+            break;
+        case VideoFormats::RESOLUTION_VESA:
+            mChosenR2VideoCodec.vesa = resolution;
+            break;
+        default:
+            mChosenR2VideoCodec.hh = resolution;
+            break;
+    }
+
+    size_t width, height, framesPerSecond;
+    bool interlaced;
+    CHECK(VideoFormats::GetConfiguration(mChosenVideoResolutionType, mChosenVideoResolutionIndex,
+                                         &width, &height, &framesPerSecond, &interlaced));
+
+    ALOGI("Picked R2 video resolution %zu x %zu %c%zu, AVC profile %d, level %d", width, height,
+          interlaced ? 'i' : 'p', framesPerSecond, mChosenVideoProfile, mChosenVideoLevel);
+    return OK;
+}
+
 status_t WifiDisplaySource::onReceiveM3Response(int32_t sessionID, const sp<ParsedMessage>& msg) {
     int32_t statusCode;
     if (!msg->getStatusCode(&statusCode)) {
@@ -817,14 +908,25 @@ status_t WifiDisplaySource::onReceiveM3Response(int32_t sessionID, const sp<Pars
         parseUibcCapability(value);
     }
 
-    if (!params->findParameter("wfd_video_formats", &value)) {
+    mSinkSupportsVideo = false;
+    mSinkUsesR2Video = false;
+    mUsingHEVC = false;
+
+    if (mR2Enabled && params->findParameter("wfd2_video_formats", &value)) {
+        mSinkUsesR2Video = true;
+
+        if (!(value == "none")) {
+            mSinkSupportsVideo = true;
+
+            status_t err = pickR2VideoFormat(value);
+            if (err != OK) {
+                return err;
+            }
+        }
+    } else if (!params->findParameter("wfd_video_formats", &value)) {
         ALOGE("Sink doesn't report its choice of wfd_video_formats.");
         return ERROR_MALFORMED;
-    }
-
-    mSinkSupportsVideo = false;
-
-    if (!(value == "none")) {
+    } else if (!(value == "none")) {
         mSinkSupportsVideo = true;
         if (!mSupportedSinkVideoFormats.parseFormatSpec(value.c_str())) {
             ALOGE("Failed to parse sink provided wfd_video_formats (%s)", value.c_str());
@@ -851,11 +953,15 @@ status_t WifiDisplaySource::onReceiveM3Response(int32_t sessionID, const sp<Pars
               framesPerSecond);
 
         ALOGI("Picked AVC profile %d, level %d", mChosenVideoProfile, mChosenVideoLevel);
-    } else {
+    }
+
+    if (!mSinkSupportsVideo) {
         ALOGI("Sink doesn't support video at all.");
     }
 
-    if (!params->findParameter("wfd_audio_codecs", &value)) {
+    // The tuples of wfd2_audio_codecs look just like the ones of wfd_audio_codecs.
+    mSinkUsesR2Audio = mR2Enabled && params->findParameter("wfd2_audio_codecs", &value);
+    if (!mSinkUsesR2Audio && !params->findParameter("wfd_audio_codecs", &value)) {
         ALOGE("Sink doesn't report its choice of wfd_audio_codecs.");
         return ERROR_MALFORMED;
     }
@@ -1216,7 +1322,7 @@ status_t WifiDisplaySource::onSetupRequest(int32_t sessionID, int32_t cseq,
     status_t err = playbackSession->init(
             mClientInfo.mRemoteIP.c_str(), clientRtp, rtpMode, clientRtcp, rtcpMode,
             mSinkSupportsAudio, mUsingPCMAudio, mSinkSupportsVideo, mChosenVideoResolutionType,
-            mChosenVideoResolutionIndex, mChosenVideoProfile, mChosenVideoLevel);
+            mChosenVideoResolutionIndex, mChosenVideoProfile, mChosenVideoLevel, mUsingHEVC);
 
     if (err != OK) {
         looper()->unregisterHandler(playbackSession->id());

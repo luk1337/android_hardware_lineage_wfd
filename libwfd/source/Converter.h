@@ -86,6 +86,7 @@ struct Converter : public AHandler {
     uint32_t mFlags;
     bool mIsVideo;
     bool mIsH264;
+    bool mIsHEVC;
     bool mIsPCMAudio;
     bool mNeedToManuallyPrependSPSPPS;
 

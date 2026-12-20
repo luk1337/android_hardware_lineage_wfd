@@ -9,11 +9,14 @@
 
 #include "MediaSender.h"
 
+#include "KeyFrameUtils.h"
+
 #include "rtp/RTPSender.h"
 #include "source/TSPacketizer.h"
 
 #include <media/stagefright/MediaBuffer.h>
 #include <media/stagefright/MediaBufferBase.h>
+#include <media/stagefright/MediaDefs.h>
 #include <media/stagefright/foundation/ABuffer.h>
 #include <media/stagefright/foundation/ADebug.h>
 #include <media/stagefright/foundation/AMessage.h>
@@ -65,6 +68,7 @@ ssize_t MediaSender::addTrack(const sp<AMessage>& format, uint32_t flags) {
     AString mime;
     CHECK(format->findString("mime", &mime));
     info.mIsAudio = !strncasecmp("audio/", mime.c_str(), 6);
+    info.mIsHEVC = !strcasecmp(MEDIA_MIMETYPE_VIDEO_HEVC, mime.c_str());
 
     size_t index = mTrackInfos.size();
     mTrackInfos.push_back(info);
@@ -356,7 +360,7 @@ status_t MediaSender::packetizeAccessUnit(size_t trackIndex, sp<ABuffer> accessU
     uint8_t HDCP_private_data[16];
 
     bool manuallyPrependSPSPPS = !info.mIsAudio && (info.mFlags & FLAG_MANUALLY_PREPEND_SPS_PPS) &&
-                                 IsIDR(accessUnit->data(), accessUnit->size());
+                                 IsKeyFrame(info.mIsHEVC, accessUnit->data(), accessUnit->size());
 
     if (mHDCP != NULL && !info.mIsAudio) {
         isHDCPEncrypted = true;

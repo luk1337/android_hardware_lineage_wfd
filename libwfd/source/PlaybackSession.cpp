@@ -332,6 +332,7 @@ WifiDisplaySource::PlaybackSession::PlaybackSession(const String16& opPackageNam
       mPaused(false),
       mLastLifesignUs(),
       mVideoTrackIndex(-1),
+      mUseHEVC(false),
       mPrevTimeUs(-1ll),
       mPullExtractorPending(false),
       mPullExtractorGeneration(0),
@@ -347,7 +348,9 @@ status_t WifiDisplaySource::PlaybackSession::init(
         int32_t clientRtcp, RTPSender::TransportMode rtcpMode, bool enableAudio, bool usePCMAudio,
         bool enableVideo, VideoFormats::ResolutionType videoResolutionType,
         size_t videoResolutionIndex, VideoFormats::ProfileType videoProfileType,
-        VideoFormats::LevelType videoLevelType) {
+        VideoFormats::LevelType videoLevelType, bool useHEVC) {
+    mUseHEVC = useHEVC;
+
     sp<AMessage> notify = new AMessage(kWhatMediaSenderNotify, this);
     mMediaSender = new MediaSender(mNetSession, notify);
     looper()->registerHandler(mMediaSender);
@@ -865,7 +868,7 @@ status_t WifiDisplaySource::PlaybackSession::addSource(bool isVideo, const sp<Me
     CHECK_EQ(err, (status_t)OK);
 
     if (isVideo) {
-        format->setString("mime", MEDIA_MIMETYPE_VIDEO_AVC);
+        format->setString("mime", mUseHEVC ? MEDIA_MIMETYPE_VIDEO_HEVC : MEDIA_MIMETYPE_VIDEO_AVC);
         format->setInt32("android._input-metadata-buffer-type", kMetadataBufferTypeANWBuffer);
         format->setInt32(
                 "android._store-metadata-in-buffers-output",

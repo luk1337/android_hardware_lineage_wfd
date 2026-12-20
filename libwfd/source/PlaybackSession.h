@@ -35,7 +35,7 @@ struct WifiDisplaySource::PlaybackSession : public AHandler {
                   bool usePCMAudio, bool enableVideo,
                   VideoFormats::ResolutionType videoResolutionType, size_t videoResolutionIndex,
                   VideoFormats::ProfileType videoProfileType,
-                  VideoFormats::LevelType videoLevelType);
+                  VideoFormats::LevelType videoLevelType, bool useHEVC = false);
 
     void destroyAsync();
 
@@ -97,6 +97,7 @@ struct WifiDisplaySource::PlaybackSession : public AHandler {
 
     KeyedVector<size_t, sp<Track>> mTracks;
     ssize_t mVideoTrackIndex;
+    bool mUseHEVC;
 
     int64_t mPrevTimeUs;
 

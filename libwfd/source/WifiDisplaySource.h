@@ -7,6 +7,7 @@
 
 #define WIFI_DISPLAY_SOURCE_H_
 
+#include "R2VideoFormats.h"
 #include "VideoFormats.h"
 #include "uibc/UibcServer.h"
 
@@ -40,6 +41,10 @@ struct WifiDisplaySource : public AHandler {
 
     // Enables UIBC; must be called before start().
     void setUibcListener(const sp<UibcServer::Listener>& listener);
+
+    // Negotiates Wi-Fi Display R2 formats (H.265, 4K) with the sink, which should only be
+    // done if the sink advertised R2 support; must be called before start().
+    void setR2Enabled(bool enabled);
 
   protected:
     virtual ~WifiDisplaySource();
@@ -131,6 +136,14 @@ struct WifiDisplaySource : public AHandler {
     bool mSinkSupportsAudio;
 
     bool mUsingPCMAudio;
+
+    bool mR2Enabled;
+    // Whether the sink answered wfd2_video_formats, video is then set up with it in M4.
+    bool mSinkUsesR2Video;
+    bool mUsingHEVC;
+    R2VideoCodec mChosenR2VideoCodec;
+    bool mSinkUsesR2Audio;
+
     int32_t mClientSessionID;
 
     struct ClientInfo {
@@ -191,6 +204,7 @@ struct WifiDisplaySource : public AHandler {
 
     status_t onReceiveM1Response(int32_t sessionID, const sp<ParsedMessage>& msg);
 
+    status_t pickR2VideoFormat(const AString& value);
     status_t onReceiveM3Response(int32_t sessionID, const sp<ParsedMessage>& msg);
 
     status_t onReceiveM4Response(int32_t sessionID, const sp<ParsedMessage>& msg);

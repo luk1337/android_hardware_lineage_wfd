@@ -46,7 +46,7 @@ private constructor(
     private var touchDownTime = 0L
     private val keyCharacterMap = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD)
 
-    private external fun nativeListen(iface: String, opPackageName: String): Long
+    private external fun nativeListen(iface: String, opPackageName: String, r2: Boolean): Long
 
     private external fun nativeDispose(ptr: Long)
 
@@ -84,8 +84,8 @@ private constructor(
         }
     }
 
-    private fun startListening(iface: String) {
-        ptr = nativeListen(iface, opPackageName)
+    private fun startListening(iface: String, r2: Boolean) {
+        ptr = nativeListen(iface, opPackageName, r2)
         check(ptr != 0L) { "Could not start listening for remote display connection on \"$iface\"" }
         guard.open("dispose")
     }
@@ -345,19 +345,36 @@ private constructor(
             System.loadLibrary("wfd_jni")
         }
 
+        // Set in deviceInfo if the sink advertised a WFD R2 Device Information subelement,
+        // same as QC's WfdCommon.
+        private const val DEVICE_INFO_R2_SUPPORTED = 1 shl 14
+
         @JvmStatic
         fun listen(
             iface: String?,
             listener: RemoteDisplay.Listener?,
             handler: Handler?,
             context: Context,
+        ): ExtendedRemoteDisplay = listen(iface, listener, handler, context, 0, "")
+
+        @JvmStatic
+        fun listen(
+            iface: String?,
+            listener: RemoteDisplay.Listener?,
+            handler: Handler?,
+            context: Context,
+            deviceInfo: Int,
+            deviceName: String?,
         ): ExtendedRemoteDisplay {
             requireNotNull(iface) { "iface must not be null" }
             requireNotNull(listener) { "listener must not be null" }
             requireNotNull(handler) { "handler must not be null" }
 
+            val r2 = (deviceInfo and DEVICE_INFO_R2_SUPPORTED) != 0
+            Log.i(TAG, "Listening for \"$deviceName\" on $iface, R2: $r2")
+
             return ExtendedRemoteDisplay(listener, handler, context).apply {
-                startListening(iface)
+                startListening(iface, r2)
             }
         }
 

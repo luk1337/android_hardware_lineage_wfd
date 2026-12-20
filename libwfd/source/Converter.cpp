@@ -9,6 +9,7 @@
 
 #include "Converter.h"
 
+#include "KeyFrameUtils.h"
 #include "MediaPuller.h"
 
 #include <cutils/properties.h>
@@ -39,6 +40,7 @@ Converter::Converter(const sp<AMessage>& notify, const sp<ALooper>& codecLooper,
       mFlags(flags),
       mIsVideo(false),
       mIsH264(false),
+      mIsHEVC(false),
       mIsPCMAudio(false),
       mNeedToManuallyPrependSPSPPS(false),
       mDoMoreWorkPending(false)
@@ -58,6 +60,7 @@ Converter::Converter(const sp<AMessage>& notify, const sp<ALooper>& codecLooper,
         mIsVideo = true;
 
         mIsH264 = !strcasecmp(mime.c_str(), MEDIA_MIMETYPE_VIDEO_AVC);
+        mIsHEVC = !strcasecmp(mime.c_str(), MEDIA_MIMETYPE_VIDEO_HEVC);
     } else if (!strcasecmp(MEDIA_MIMETYPE_AUDIO_RAW, mime.c_str())) {
         mIsPCMAudio = true;
     }
@@ -153,7 +156,9 @@ status_t Converter::initEncoder() {
 
     // Default video bitrates follow the max values of QC's wfdconfig.xml
     int32_t defaultVideoBitrate;
-    if (height >= 1080) {
+    if (height >= 2160) {
+        defaultVideoBitrate = frameRate > 25 ? 30000000 : 15000000;
+    } else if (height >= 1080) {
         defaultVideoBitrate = frameRate > 30 ? 13000000 : 10000000;
     } else if (height >= 720) {
         defaultVideoBitrate = frameRate > 30 ? 15000000 : 10000000;
@@ -740,15 +745,15 @@ status_t Converter::doMoreWork() {
 
             if (flags & MediaCodec::BUFFER_FLAG_CODECCONFIG) {
                 if (!handle) {
-                    if (mIsH264) {
+                    if (mIsH264 || mIsHEVC) {
                         mCSD0 = buffer;
                     }
                     mOutputFormat->setBuffer("csd-0", buffer);
                 }
             } else {
-                if (mNeedToManuallyPrependSPSPPS && mIsH264 &&
+                if (mNeedToManuallyPrependSPSPPS && (mIsH264 || mIsHEVC) &&
                     (mFlags & FLAG_PREPEND_CSD_IF_NECESSARY) &&
-                    IsIDR(buffer->data(), buffer->size())) {
+                    IsKeyFrame(mIsHEVC, buffer->data(), buffer->size())) {
                     buffer = prependCSD(buffer);
                 }
 

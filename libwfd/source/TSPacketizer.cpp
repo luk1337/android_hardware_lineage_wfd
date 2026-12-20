@@ -9,6 +9,8 @@
 
 #include "TSPacketizer.h"
 
+#include "KeyFrameUtils.h"
+
 #include <media/stagefright/MediaDefs.h>
 #include <media/stagefright/MediaErrors.h>
 #include <media/stagefright/foundation/ABuffer.h>
@@ -35,6 +37,7 @@ struct TSPacketizer::Track : public RefBase {
     bool isVideo() const;
 
     bool isH264() const;
+    bool isHEVC() const;
     bool isAAC() const;
     bool lacksADTSHeader() const;
     bool isPCMAudio() const;
@@ -89,8 +92,7 @@ void TSPacketizer::Track::extractCSDIfNecessary() {
         return;
     }
 
-    if (!strcasecmp(mMIME.c_str(), MEDIA_MIMETYPE_VIDEO_AVC) ||
-        !strcasecmp(mMIME.c_str(), MEDIA_MIMETYPE_AUDIO_AAC)) {
+    if (isH264() || isHEVC() || isAAC()) {
         for (size_t i = 0;; ++i) {
             sp<ABuffer> csd;
             if (!mFormat->findBuffer(AStringPrintf("csd-%d", i).c_str(), &csd)) {
@@ -145,6 +147,10 @@ bool TSPacketizer::Track::isVideo() const {
 
 bool TSPacketizer::Track::isH264() const {
     return !strcasecmp(mMIME.c_str(), MEDIA_MIMETYPE_VIDEO_AVC);
+}
+
+bool TSPacketizer::Track::isHEVC() const {
+    return !strcasecmp(mMIME.c_str(), MEDIA_MIMETYPE_VIDEO_HEVC);
 }
 
 bool TSPacketizer::Track::isAAC() const {
@@ -374,6 +380,10 @@ ssize_t TSPacketizer::addTrack(const sp<AMessage>& format) {
         streamType = 0x1b;
         streamIDStart = 0xe0;
         streamIDStop = 0xef;
+    } else if (!strcasecmp(mime.c_str(), MEDIA_MIMETYPE_VIDEO_HEVC)) {
+        streamType = 0x24;
+        streamIDStart = 0xe0;
+        streamIDStop = 0xef;
     } else if (!strcasecmp(mime.c_str(), MEDIA_MIMETYPE_AUDIO_AAC)) {
         streamType = 0x0f;
         streamIDStart = 0xc0;
@@ -438,9 +448,9 @@ status_t TSPacketizer::packetize(size_t trackIndex, const sp<ABuffer>& _accessUn
 
     const sp<Track>& track = mTracks.itemAt(trackIndex);
 
-    if (track->isH264() && (flags & PREPEND_SPS_PPS_TO_IDR_FRAMES) &&
-        IsIDR(accessUnit->data(), accessUnit->size())) {
-        // prepend codec specific data, i.e. SPS and PPS.
+    if ((track->isH264() || track->isHEVC()) && (flags & PREPEND_SPS_PPS_TO_IDR_FRAMES) &&
+        IsKeyFrame(track->isHEVC(), accessUnit->data(), accessUnit->size())) {
+        // prepend codec specific data, i.e. (VPS,) SPS and PPS.
         accessUnit = track->prependCSD(accessUnit);
     } else if (track->isAAC() && track->lacksADTSHeader()) {
         CHECK(!(flags & IS_ENCRYPTED));
@@ -1000,7 +1010,8 @@ sp<ABuffer> TSPacketizer::prependCSD(size_t trackIndex, const sp<ABuffer>& acces
     CHECK_LT(trackIndex, mTracks.size());
 
     const sp<Track>& track = mTracks.itemAt(trackIndex);
-    CHECK(track->isH264() && IsIDR(accessUnit->data(), accessUnit->size()));
+    CHECK((track->isH264() || track->isHEVC()) &&
+          IsKeyFrame(track->isHEVC(), accessUnit->data(), accessUnit->size()));
 
     int64_t timeUs;
     CHECK(accessUnit->meta()->findInt64("timeUs", &timeUs));
