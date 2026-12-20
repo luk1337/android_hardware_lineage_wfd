@@ -12,8 +12,8 @@
 #include <media/hardware/MetadataBufferType.h>
 #include <media/stagefright/MediaDefs.h>
 #include <media/stagefright/MetaData.h>
-#include <media/stagefright/SurfaceMediaSource.h>
 #include <media/stagefright/foundation/ADebug.h>
+#include "SurfaceMediaSource.h"
 
 #include <OMX_Component.h>
 #include <gui/BufferItem.h>

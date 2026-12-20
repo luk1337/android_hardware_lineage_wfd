@@ -7,8 +7,8 @@
 
 #define HDCP_H_
 
-#include <media/IHDCP.h>
 #include <utils/Mutex.h>
+#include "IHDCP.h"
 
 namespace android {
 

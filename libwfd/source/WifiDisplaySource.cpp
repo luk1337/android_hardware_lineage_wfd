@@ -16,15 +16,14 @@
 #include <binder/IServiceManager.h>
 #include <gui/IGraphicBufferProducer.h>
 #include <gui/Surface.h>
-#include <media/IHDCP.h>
-#include <media/IMediaPlayerService.h>
 #include <media/IRemoteDisplayClient.h>
 #include <media/stagefright/MediaErrors.h>
-#include <media/stagefright/ParsedMessage.h>
 #include <media/stagefright/Utils.h>
 #include <media/stagefright/foundation/ABuffer.h>
 #include <media/stagefright/foundation/ADebug.h>
 #include <media/stagefright/foundation/AMessage.h>
+#include "HDCP.h"
+#include "ParsedMessage.h"
 
 #include <arpa/inet.h>
 #include <cutils/properties.h>
@@ -155,6 +154,14 @@ void WifiDisplaySource::onMessageReceived(const sp<AMessage>& msg) {
 
             if (err == OK) {
                 if (inet_aton(iface.c_str(), &mInterfaceAddr) != 0) {
+                    // ExtendedRemoteDisplay callers listen before the P2P
+                    // group (and thus the local address) exists, passing
+                    // 255.255.255.255 instead. Accept on any interface and
+                    // pick up the real address once the sink connects.
+                    if (mInterfaceAddr.s_addr == htonl(INADDR_BROADCAST)) {
+                        mInterfaceAddr.s_addr = htonl(INADDR_ANY);
+                    }
+
                     sp<AMessage> notify = new AMessage(kWhatRTSPNotify, this);
 
                     err = mNetSession->createRTSPServer(mInterfaceAddr, port, notify, &mSessionID);
@@ -224,6 +231,13 @@ void WifiDisplaySource::onMessageReceived(const sp<AMessage>& msg) {
                     }
 
                     CHECK(msg->findInt32("server-port", &mClientInfo.mLocalPort));
+
+                    if (mInterfaceAddr.s_addr == htonl(INADDR_ANY) &&
+                        inet_aton(mClientInfo.mLocalIP.c_str(), &mInterfaceAddr) == 0) {
+                        ALOGE("Invalid local address %s", mClientInfo.mLocalIP.c_str());
+                        mNetSession->destroySession(sessionID);
+                        break;
+                    }
                     mClientInfo.mPlaybackSessionID = -1;
 
                     mClientSessionID = sessionID;
@@ -1538,18 +1552,7 @@ void WifiDisplaySource::HDCPObserver::notify(int msg, int ext1, int ext2, const 
 }
 
 status_t WifiDisplaySource::makeHDCP() {
-    sp<IServiceManager> sm = defaultServiceManager();
-    sp<IBinder> binder = sm->getService(String16("media.player"));
-
-    sp<IMediaPlayerService> service = interface_cast<IMediaPlayerService>(binder);
-
-    CHECK(service != NULL);
-
-    mHDCP = service->makeHDCP(true /* createEncryptionModule */);
-
-    if (mHDCP == NULL) {
-        return ERROR_UNSUPPORTED;
-    }
+    mHDCP = new HDCP(true /* createEncryptionModule */);
 
     sp<AMessage> notify = new AMessage(kWhatHDCPNotify, this);
     mHDCPObserver = new HDCPObserver(notify);

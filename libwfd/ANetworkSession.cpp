@@ -16,13 +16,13 @@
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 
-#include <media/stagefright/ANetworkSession.h>
-#include <media/stagefright/ParsedMessage.h>
 #include <media/stagefright/foundation/ABuffer.h>
 #include <media/stagefright/foundation/ADebug.h>
 #include <media/stagefright/foundation/AMessage.h>
 #include <media/stagefright/foundation/ByteUtils.h>
 #include <media/stagefright/foundation/hexdump.h>
+#include "ANetworkSession.h"
+#include "ParsedMessage.h"
 
 namespace android {
 

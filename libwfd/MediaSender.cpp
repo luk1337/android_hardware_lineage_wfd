@@ -12,8 +12,6 @@
 #include "rtp/RTPSender.h"
 #include "source/TSPacketizer.h"
 
-#include <media/IHDCP.h>
-#include <media/stagefright/ANetworkSession.h>
 #include <media/stagefright/MediaBuffer.h>
 #include <media/stagefright/MediaBufferBase.h>
 #include <media/stagefright/foundation/ABuffer.h>
@@ -21,6 +19,8 @@
 #include <media/stagefright/foundation/AMessage.h>
 #include <media/stagefright/foundation/avc_utils.h>
 #include <ui/GraphicBuffer.h>
+#include "ANetworkSession.h"
+#include "IHDCP.h"
 
 namespace android {
 

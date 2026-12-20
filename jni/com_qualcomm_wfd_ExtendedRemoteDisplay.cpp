@@ -1,0 +1,185 @@
+/*
+ * SPDX-FileCopyrightText: 2012 The Android Open Source Project
+ * SPDX-FileCopyrightText: The LineageOS Project
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#define LOG_TAG "ExtendedRemoteDisplay"
+
+#include <android_runtime/AndroidRuntime.h>
+#include <android_runtime/Log.h>
+#include <android_runtime/android_view_Surface.h>
+#include <gui/Flags.h>
+#include <gui/Surface.h>
+#include <media/IRemoteDisplayClient.h>
+#include <media/stagefright/foundation/ALooper.h>
+#include <nativehelper/JNIHelp.h>
+#include <nativehelper/ScopedUtfChars.h>
+#include <utils/Log.h>
+
+#include "ANetworkSession.h"
+#include "source/WifiDisplaySource.h"
+
+namespace android {
+
+static const char* const kClassName = "com/qualcomm/wfd/ExtendedRemoteDisplay";
+
+static struct {
+    jmethodID notifyDisplayConnected;
+    jmethodID notifyDisplayDisconnected;
+    jmethodID notifyDisplayError;
+} gClassInfo;
+
+static void checkAndClearExceptionFromCallback(JNIEnv* env, const char* methodName) {
+    if (env->ExceptionCheck()) {
+        ALOGE("An exception was thrown by callback '%s'.", methodName);
+        LOGE_EX(env);
+        env->ExceptionClear();
+    }
+}
+
+class NativeRemoteDisplayClient : public BnRemoteDisplayClient {
+  public:
+    NativeRemoteDisplayClient(JNIEnv* env, jobject obj) : mObjGlobal(env->NewGlobalRef(obj)) {}
+
+    void onDisplayConnected(const sp<MediaSurfaceType>& surface, uint32_t width, uint32_t height,
+                            uint32_t flags, uint32_t session) override {
+        JNIEnv* env = AndroidRuntime::getJNIEnv();
+
+#if COM_ANDROID_GRAPHICS_LIBGUI_FLAGS(WB_MEDIA_MIGRATION)
+        jobject surfaceObj = android_view_Surface_createFromSurface(env, surface);
+#else
+        jobject surfaceObj = android_view_Surface_createFromIGraphicBufferProducer(env, surface);
+#endif
+        if (surfaceObj == nullptr) {
+            ALOGE("Could not create Surface from %p", surface.get());
+            return;
+        }
+
+        env->CallVoidMethod(mObjGlobal, gClassInfo.notifyDisplayConnected, surfaceObj, width,
+                            height, flags, session);
+        env->DeleteLocalRef(surfaceObj);
+        checkAndClearExceptionFromCallback(env, "notifyDisplayConnected");
+    }
+
+    void onDisplayDisconnected() override {
+        JNIEnv* env = AndroidRuntime::getJNIEnv();
+        env->CallVoidMethod(mObjGlobal, gClassInfo.notifyDisplayDisconnected);
+        checkAndClearExceptionFromCallback(env, "notifyDisplayDisconnected");
+    }
+
+    void onDisplayError(int32_t error) override {
+        JNIEnv* env = AndroidRuntime::getJNIEnv();
+        env->CallVoidMethod(mObjGlobal, gClassInfo.notifyDisplayError, error);
+        checkAndClearExceptionFromCallback(env, "notifyDisplayError");
+    }
+
+  protected:
+    ~NativeRemoteDisplayClient() override {
+        JNIEnv* env = AndroidRuntime::getJNIEnv();
+        env->DeleteGlobalRef(mObjGlobal);
+    }
+
+  private:
+    jobject mObjGlobal;
+};
+
+class NativeRemoteDisplay {
+  public:
+    NativeRemoteDisplay(const String16& opPackageName, const sp<IRemoteDisplayClient>& client,
+                        const char* iface)
+        : mLooper(new ALooper), mNetSession(new ANetworkSession) {
+        mLooper->setName("wfd_looper");
+
+        mSource = new WifiDisplaySource(opPackageName, mNetSession, client);
+        mLooper->registerHandler(mSource);
+
+        mNetSession->start();
+        // Client callbacks are delivered on this looper, so it has to be able to call into Java.
+        mLooper->start(false /* runOnCallingThread */, true /* canCallJava */);
+
+        status_t err = mSource->start(iface);
+        if (err != OK) {
+            ALOGE("Failed to start WifiDisplaySource on %s: %d", iface, err);
+        }
+    }
+
+    ~NativeRemoteDisplay() {
+        mSource->stop();
+        mLooper->unregisterHandler(mSource->id());
+        mSource.clear();
+
+        mLooper->stop();
+        mNetSession->stop();
+    }
+
+    void pause() { mSource->pause(); }
+    void resume() { mSource->resume(); }
+
+  private:
+    sp<ALooper> mLooper;
+    sp<ANetworkSession> mNetSession;
+    sp<WifiDisplaySource> mSource;
+};
+
+static jlong nativeListen(JNIEnv* env, jobject obj, jstring ifaceStr, jstring opPackageNameStr) {
+    ScopedUtfChars iface(env, ifaceStr);
+    ScopedUtfChars opPackageName(env, opPackageNameStr);
+
+    sp<NativeRemoteDisplayClient> client = new NativeRemoteDisplayClient(env, obj);
+    auto* display = new NativeRemoteDisplay(String16(opPackageName.c_str()), client, iface.c_str());
+    return reinterpret_cast<jlong>(display);
+}
+
+static void nativeDispose(JNIEnv*, jobject, jlong ptr) {
+    delete reinterpret_cast<NativeRemoteDisplay*>(ptr);
+}
+
+static void nativePause(JNIEnv*, jobject, jlong ptr) {
+    reinterpret_cast<NativeRemoteDisplay*>(ptr)->pause();
+}
+
+static void nativeResume(JNIEnv*, jobject, jlong ptr) {
+    reinterpret_cast<NativeRemoteDisplay*>(ptr)->resume();
+}
+
+static const JNINativeMethod gMethods[] = {
+        {"nativeListen", "(Ljava/lang/String;Ljava/lang/String;)J", (void*)nativeListen},
+        {"nativeDispose", "(J)V", (void*)nativeDispose},
+        {"nativePause", "(J)V", (void*)nativePause},
+        {"nativeResume", "(J)V", (void*)nativeResume},
+};
+
+}  // namespace android
+
+using namespace android;
+
+jint JNI_OnLoad(JavaVM* vm, void* /* reserved */) {
+    JNIEnv* env = nullptr;
+    if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
+        return JNI_ERR;
+    }
+
+    jclass clazz = env->FindClass(kClassName);
+    if (clazz == nullptr) {
+        ALOGE("Can't find %s", kClassName);
+        return JNI_ERR;
+    }
+
+    gClassInfo.notifyDisplayConnected =
+            env->GetMethodID(clazz, "notifyDisplayConnected", "(Landroid/view/Surface;IIII)V");
+    gClassInfo.notifyDisplayDisconnected =
+            env->GetMethodID(clazz, "notifyDisplayDisconnected", "()V");
+    gClassInfo.notifyDisplayError = env->GetMethodID(clazz, "notifyDisplayError", "(I)V");
+    if (gClassInfo.notifyDisplayConnected == nullptr ||
+        gClassInfo.notifyDisplayDisconnected == nullptr ||
+        gClassInfo.notifyDisplayError == nullptr) {
+        return JNI_ERR;
+    }
+
+    if (jniRegisterNativeMethods(env, kClassName, gMethods, NELEM(gMethods)) < 0) {
+        return JNI_ERR;
+    }
+
+    return JNI_VERSION_1_6;
+}

@@ -8,9 +8,9 @@
 #include <utils/Log.h>
 
 #include <binder/Parcel.h>
-#include <media/IHDCP.h>
 #include <media/stagefright/MediaErrors.h>
 #include <media/stagefright/foundation/ADebug.h>
+#include "IHDCP.h"
 
 namespace android {
 

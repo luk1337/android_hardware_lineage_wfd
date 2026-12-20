@@ -61,7 +61,7 @@ status_t RepeaterSource::start(MetaData* params) {
 
     mLooper = new ALooper;
     mLooper->setName("repeater_looper");
-    mLooper->start();
+    mLooper->start(false /* runOnCallingThread */, true /* canCallJava */);
 
     mReflector = new AHandlerReflector<RepeaterSource>(this);
     mLooper->registerHandler(mReflector);

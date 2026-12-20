@@ -16,7 +16,6 @@
 
 #include <binder/IServiceManager.h>
 #include <cutils/properties.h>
-#include <media/IHDCP.h>
 #include <media/IMediaHTTPService.h>
 #include <media/IOMX.h>
 #include <media/stagefright/AudioSource.h>
@@ -25,7 +24,6 @@
 #include <media/stagefright/MediaSource.h>
 #include <media/stagefright/MetaData.h>
 #include <media/stagefright/NuMediaExtractor.h>
-#include <media/stagefright/SurfaceMediaSource.h>
 #include <media/stagefright/Utils.h>
 #include <media/stagefright/foundation/ABitReader.h>
 #include <media/stagefright/foundation/ABuffer.h>
@@ -33,6 +31,8 @@
 #include <media/stagefright/foundation/AMessage.h>
 #include <media/stagefright/foundation/avc_utils.h>
 #include <media/stagefright/foundation/hexdump.h>
+#include "IHDCP.h"
+#include "SurfaceMediaSource.h"
 
 #include <OMX_IVCommon.h>
 
@@ -847,12 +847,12 @@ status_t WifiDisplaySource::PlaybackSession::addSource(bool isVideo, const sp<Me
     sp<ALooper> pullLooper = new ALooper;
     pullLooper->setName("pull_looper");
 
-    pullLooper->start(false /* runOnCallingThread */, false /* canCallJava */, PRIORITY_AUDIO);
+    pullLooper->start(false /* runOnCallingThread */, true /* canCallJava */, PRIORITY_AUDIO);
 
     sp<ALooper> codecLooper = new ALooper;
     codecLooper->setName("codec_looper");
 
-    codecLooper->start(false /* runOnCallingThread */, false /* canCallJava */, PRIORITY_AUDIO);
+    codecLooper->start(false /* runOnCallingThread */, true /* canCallJava */, PRIORITY_AUDIO);
 
     size_t trackIndex;
 

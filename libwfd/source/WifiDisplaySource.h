@@ -9,8 +9,8 @@
 
 #include "VideoFormats.h"
 
-#include <media/stagefright/ANetworkSession.h>
 #include <media/stagefright/foundation/AHandler.h>
+#include "ANetworkSession.h"
 
 #include <netinet/in.h>
 
