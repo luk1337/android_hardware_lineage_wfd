@@ -8,6 +8,7 @@ PRODUCT_SOONG_NAMESPACES += \
 
 PRODUCT_PACKAGES += \
     WfdCommon \
+    WfdFrameworksResOverlay \
     libstagefright_wfd \
     libwfd_jni
 
